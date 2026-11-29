@@ -570,6 +570,24 @@ test("open_section_nests_open_members_under_their_head", () => {
   assert.deepEqual(mirrors().map((r) => r.dataset.id), ["h1", "other"]);
 });
 
+test("pinned_rows_sit_above_the_open_section_and_only_there", () => {
+  const sb = mountFleet({ onToggleGroup() {} });
+  installStorage();
+  const tabs = [row("all", "All Agents", null, { pinned: true, live: true }), ...fleet().map((t) => (t.id === "m2" ? { ...t, live: true } : t))];
+  sb.update({ title: "w", active: "loose", openSection: true, tabs });
+  const kids = sb.list.children;
+  assert.ok(kids.indexOf(sb.pinnedEl) < kids.indexOf(sb.openEl), "the pinned rows lead the Open section");
+  assert.deepEqual(sb.pinnedEl.querySelectorAll(".cc-tab").map((r) => r.dataset.id), ["all"]);
+  assert.ok(!sb.pinnedEl.querySelector("[data-mirror]"), "a real row, not a mirror");
+  const mirrored = sb.openEl.querySelectorAll(".cc-tab[data-mirror]").map((r) => r.dataset.id);
+  assert.deepEqual(mirrored, ["h1", "m2"], "Open mirrors the rest, never the pinned row");
+  assert.ok(!mainIds(sb).includes("all"), "nor does the main list repeat it");
+  // A search filters it like any row.
+  sb.query = "zzz";
+  sb._paintList();
+  assert.equal(sb.pinnedEl.querySelectorAll(".cc-tab").length, 0);
+});
+
 test("icon_replaces_the_letter_tile", () => {
   const sb = mountFleet({ onPopOut() {} }, { tabs: [row("a", "Budget", null, { icon: "icons/sheet.svg" }), row("b", "Notes", null)] });
   const tile = rowOf(sb, "a").querySelector(".cc-icon");

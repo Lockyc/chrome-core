@@ -481,6 +481,7 @@
  * the header taller / bump its colour, but the box is being squeezed — pin the children instead.
  * Scoped to the SECTIONS, not to `#cc-tab-list > *`: the sections themselves must be free to
  * shrink, which is how the pinned one yields space to the main list in a short window. */
+.cc-pinned > *,
 .cc-open > *,
 .cc-main > * {
   flex-shrink: 0;
@@ -572,6 +573,18 @@
 }
 .cc-section-head[data-collapsed] .cc-chevron {
   transform: rotate(0deg); /* collapsed → points right */
+}
+
+/* ── Pinned rows ── tabs the DTO marks `pinned`, above the mirror sections and closed off from them
+ * by the same rule. No scroller: pinned rows are few by construction. */
+.cc-pinned {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-bottom: 8px;
+  border-bottom: 2px solid #313640;
+  padding-bottom: 8px;
 }
 
 /* ── The pinned Incoming section ── items waiting on an action (opt-in `incoming`), above `.cc-open`.

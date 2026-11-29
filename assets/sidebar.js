@@ -1202,10 +1202,17 @@ class Sidebar {
   _paintListRows() {
     const tint = this.tint;
     const drag = this.drag;
-    const tabs = this._shown();
+    const shown = this._shown();
+    const tabs = shown.filter((t) => !t.pinned);
     this.list.innerHTML = "";
     this._rescanEls = new Map();
     this._paintIncoming();
+    // `pinned` rows: real rows (not mirrors) in their own container above the mirror sections, and
+    // nowhere else, so they hold the top of the sidebar whatever is open.
+    this.pinnedEl = el("div", { class: "cc-pinned" });
+    this._setDrag(this.pinnedEl, drag);
+    for (const t of shown.filter((x) => x.pinned)) this.pinnedEl.appendChild(this._renderRow(t));
+    if (this.pinnedEl.firstChild) this.list.appendChild(this.pinnedEl);
     // The pinned mirror sections ("Open", "Background"), each opt-in per window DTO. They live in
     // one container at the top of the list so `setLive`/`setPresence` can rebuild JUST them when a
     // tab's membership changes, without a full re-render.
@@ -1399,7 +1406,7 @@ class Sidebar {
     };
     for (const spec of MIRROR_SECTIONS) {
       if (!this[spec.flag]) continue;
-      const rows = spec.members(this._shown());
+      const rows = spec.members(this._shown().filter((t) => !t.pinned));
       if (!rows.length) continue; // no header over an empty section
       const collapsed = this._sectionCollapsed(spec);
       this.openEl.appendChild(this._renderSectionHead(spec, collapsed));
