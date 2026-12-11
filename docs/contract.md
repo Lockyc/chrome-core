@@ -242,8 +242,7 @@ the pure `mirrorContext(t)`: a tree row's parent folder, else its group, none fo
 nested member) — the
 title alone can't tell `club/website` from any other `website`, or two same-titled tabs apart.
 
-The tab list therefore has **two containers, always both present**: `.cc-open` and `.cc-main`
-(everything else), plus `.cc-incoming` before them only while `incoming` has items (below). **`#cc-tab-list` does not scroll** — it is the column that lays them
+The tab list's containers, in paint order: `.cc-incoming` (while `incoming` has items, below), `.cc-pinned` (while a row is `pinned`), then `.cc-open` and `.cc-main` (everything else), which are always both present. **`#cc-tab-list` does not scroll** — it is the column that lays them
 out, and each section scrolls on its own: the pinned one is content-sized up to `--cc-open-max`
 (2/5 of the window) and then scrolls within itself, the main one takes the rest. Paging through a
 long project list therefore never pushes the open tabs off the top, which is the whole point of
@@ -278,7 +277,7 @@ items are not `.cc-tab`s, so nav (`selectByIndex`), `_rowsById` and `_paint` nev
 `.cc-open` scroller rules above (`flex-shrink: 0`, `max-height`, no `padding-top`).
 
 `.cc-main` also lets the CSS address the main list as a unit, which buys two more things. `.cc-group:first-child` means "first header of its own list" again in both containers — the
-pinned section is always the list's first child, so without the split the main list's first header
+Open section precedes the main list, so without the split the main list's first header
 would permanently lose its flush-top treatment. And while the pinned section is showing, the main
 list is **de-emphasised until pointed at** (`filter: saturate() opacity()`, lifted on `:hover`,
 `transition` dropped under `prefers-reduced-motion`): with the open tabs pinned above, the list below

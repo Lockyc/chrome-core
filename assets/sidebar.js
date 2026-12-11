@@ -1257,7 +1257,7 @@ class Sidebar {
         this.mainEl.appendChild(r);
       }
     }
-    if (!tabs.length && this.query.trim()) {
+    if (!shown.length && this.query.trim()) {
       this.mainEl.appendChild(el("div", { class: "cc-search-empty" }, "No tabs match \u201c" + this.query.trim() + "\u201d"));
     }
     this._paint();
@@ -1971,8 +1971,10 @@ class Sidebar {
     const liveOnly = opts && opts.liveOnly;
     // A hidden member has no place in `navOrder`; step from its group's head instead.
     const from = navAnchor(this.tabs, this.collapsed, (opts && opts.from) || this.active);
-    const live = new Set(this.tabs.filter((t) => t.live || t.detached).map((t) => t.id));
-    const ids = navOrder(this.tabs, this.collapsed).filter((id) => !liveOnly || live.has(id));
+    const live = new Set(openTabs(this.tabs).map((t) => t.id));
+    // `from` stays eligible so a cycle steps to its neighbour even while its record is not yet
+    // live (selected, the host's setLive still to land); a cycle never lands on `from` itself.
+    const ids = navOrder(this.tabs, this.collapsed).filter((id) => !liveOnly || id === from || live.has(id));
     if (ids.length < 2) return; // cycling needs ≥2 (eligible) tabs; 1 tab is a no-op, not a self-select
     const next = resolveOffset(ids, from, dir < 0 ? -1 : 1);
     if (next != null) this.select(next);
@@ -2250,7 +2252,16 @@ class Sidebar {
       }
     } catch (e) {
       if (announce) this.setError("Couldn't check for updates: " + e);
+      else this._logWarn("update check failed: " + e);
     }
+  }
+
+  // A failure the user isn't shown still lands in the app's log (the Tauri log plugin when the
+  // runtime has it, else the console), so an app that stops picking up releases can say why.
+  _logWarn(msg) {
+    const log = typeof window !== "undefined" && window.__TAURI__ ? window.__TAURI__.log : null;
+    if (log && typeof log.warn === "function") log.warn("chrome-core: " + msg);
+    else console.warn("chrome-core: " + msg);
   }
 
   // The menu "Check for Updates…" path: check now and announce the result. The app forwards its own
@@ -2276,6 +2287,7 @@ class Sidebar {
       this._installing = false;
       this.clearUpdate();
       this.setError("Update failed: " + e);
+      this._logWarn("update install failed: " + e);
     }
   }
 

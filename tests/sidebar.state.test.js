@@ -9,7 +9,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
 const fc = require("fast-check");
-const { Sidebar, presenceClass, dotLive } = require("../assets/sidebar.js");
+const { Sidebar, presenceClass, dotLive, openTabs } = require("../assets/sidebar.js");
 const { installDom, installStorage, fire, FakeNode } = require("./dom.js");
 
 const NUM_RUNS = Number(process.env.FC_RUNS) || 400;
@@ -214,7 +214,7 @@ const commands = {
   selectByOffset: fc.tuple(fc.constantFrom(-1, 1), fc.boolean()).map(([dir, liveOnly]) =>
     cmd("selectByOffset", [dir, liveOnly], (w) => {
       const before = w.selected.length;
-      const live = new Set(w.sb.tabs.filter((t) => t.live || t.detached).map((t) => t.id));
+      const live = new Set(openTabs(w.sb.tabs).map((t) => t.id));
       w.sb.selectByOffset(dir, { liveOnly });
       const landed = w.selected.slice(before);
       if (liveOnly) for (const id of landed) assert.ok(live.has(id), `liveOnly cycle landed on cold ${id}`);

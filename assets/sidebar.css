@@ -479,8 +479,9 @@
  * this, flex-shrink crushes the shrinkable items: `.cc-group` (with `overflow: hidden`) collapses
  * to a sliver and clips its header text to the bottom of the glyphs. The tempting "fix" is to make
  * the header taller / bump its colour, but the box is being squeezed — pin the children instead.
- * Scoped to the SECTIONS, not to `#cc-tab-list > *`: the sections themselves must be free to
- * shrink, which is how the pinned one yields space to the main list in a short window. */
+ * Scoped to the SECTIONS' children, not to `#cc-tab-list > *`: the sections themselves are
+ * bounded by `max-height`, never by shrink (the `.cc-open` footgun), and only `.cc-main` gives up
+ * space in a short window. */
 .cc-pinned > *,
 .cc-open > *,
 .cc-main > * {

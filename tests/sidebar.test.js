@@ -827,6 +827,24 @@ test("collapsing the active tab's group: its head stands in, and ⌃Tab steps fr
   assert.ok(rowOf(open, "m2").classList.contains("active"));
 });
 
+test("a liveOnly cycle from a cold active tab steps to its live neighbour", () => {
+  const selected = [];
+  const tabs = [row("a", "one", null, { live: true }), row("b", "two", null), row("c", "three", null, { live: true }), row("d", "four", null, { live: true })];
+  const sb = mountFleet({ onSelect: (id) => selected.push(id) }, { tabs, active: "b" });
+  sb.selectByOffset(1, { liveOnly: true });
+  assert.deepEqual(selected, ["c"], "the next live tab after b, not the first live tab");
+});
+
+test("a search matching only a pinned row says nothing is missing", () => {
+  const sb = mountFleet({ onToggleGroup() {} });
+  installStorage();
+  sb.update({ title: "w", active: "loose", tabs: [row("all", "All Agents", null, { pinned: true, live: true }), ...fleet()] });
+  sb.query = "agents";
+  sb._paintList();
+  assert.equal(sb.pinnedEl.querySelectorAll(".cc-tab").length, 1);
+  assert.ok(!sb.mainEl.querySelector(".cc-search-empty"));
+});
+
 test("a disabled disclosure arrow fires nothing", () => {
   const toggles = [];
   const selected = [];
