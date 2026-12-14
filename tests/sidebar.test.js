@@ -1856,6 +1856,46 @@ test("a_press_that_never_travels_is_a_click_and_a_drag_release_is_not", () => {
   assert.equal(moved.length, 1);
 });
 
+const settle = () => new Promise((r) => setTimeout(r, 5));
+
+test("an update during a press keeps the pressed row until the release, then paints", async () => {
+  const selected = [];
+  const sb = mountMovers({ onSelect: (id) => selected.push(id) });
+  const pressed = rowOf(sb, "u1");
+  fire(pressed, "mousedown", { button: 1, clientX: 10, clientY: 10 });
+  sb.update({ title: "w", colour: null, density: "comfortable", active: "h1", tabs: movers().map((t) => ({ ...t, title: t.title + "!" })) });
+  assert.equal(rowOf(sb, "u1"), pressed, "the pressed row is still on screen");
+  fire(window, "mouseup", {});
+  fire(pressed, "click");
+  assert.deepEqual(selected, ["u1"]);
+  assert.equal(rowOf(sb, "u1"), pressed, "nothing repaints before the click has run");
+  await settle();
+  assert.notEqual(rowOf(sb, "u1"), pressed);
+  assert.match(rowOf(sb, "u1").textContent, /loose doc!/);
+});
+
+test("a press holds the mirror sections' repaint, and a blur ends the press", async () => {
+  const sb = mountSections({ openSection: true });
+  const before = sb.list.querySelector(".cc-tab");
+  fire(before, "mousedown", { button: 0 });
+  const open = mirrorIds(sb);
+  sb.setLive("g1", true);
+  assert.deepEqual(mirrorIds(sb), open, "the Open section waits for the release");
+  fire(window, "blur");
+  await settle();
+  assert.ok(mirrorIds(sb).includes("g1"));
+});
+
+test("a release outside the page ends the press: a move arrives with no button down", async () => {
+  const sb = mountMovers({});
+  fire(rowOf(sb, "u1"), "mousedown", { button: 0, clientX: 10, clientY: 10 });
+  sb.update({ title: "w", colour: null, density: "comfortable", active: "h1", tabs: movers().slice(0, 2) });
+  assert.ok(rowOf(sb, "m1"));
+  fire(window, "mousemove", { buttons: 0 });
+  await settle();
+  assert.equal(rowOf(sb, "m1"), undefined);
+});
+
 test("drag_is_opt_in_per_row_and_callback_and_off_under_search", () => {
   // No callback: nothing is a target, no row lifts.
   const bare = mountMovers({});

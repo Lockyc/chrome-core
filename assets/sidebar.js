@@ -787,6 +787,18 @@ class Sidebar {
     this.tabs = [];
     this.collapsed = [];
     this.dropSections = [];
+    // A press inside the sidebar holds row repaints until its release (see "the press hold").
+    // Registered ahead of the drag's listeners, so a drop's own `update` paints at once.
+    this._pressed = false;
+    this._heldPaint = null;
+    this._flushTimer = null;
+    this._onPressEnd = () => this._endPress();
+    this._onPressMove = (e) => {
+      if (this._pressed && e.buttons === 0) this._endPress();
+    };
+    window.addEventListener("mouseup", this._onPressEnd);
+    window.addEventListener("blur", this._onPressEnd);
+    window.addEventListener("mousemove", this._onPressMove);
     // Moving a row by dragging it (see "drag to move"): the row pressed but not yet dragged, and the
     // drag under way. Listened for on `window`, so a drag carries on past the row it began on.
     this._dragPress = null;
@@ -837,6 +849,7 @@ class Sidebar {
     // describes where the pointer was, so it decides nothing; `timeStamp` shares
     // `performance.now()`'s time origin.
     this._rootListeners = [];
+    this._onRoot("mousedown", () => (this._pressed = true));
     this._onRoot("pointermove", (e) => {
       if (e.timeStamp < this._awayAt) return;
       this.root.classList.remove("cc-away");
@@ -1196,7 +1209,42 @@ class Sidebar {
    *  Selection is untouched: a filtered-out active tab stays active, it just has no row. `armed` is
    *  the confirm to keep, when the caller snapshotted it before changing the records. */
   _paintList(armed) {
+    if (this._pressed) return void (this._heldPaint = "list");
+    this._heldPaint = null;
     this._keepingArm(() => this._paintListRows(), armed);
+  }
+
+  // ── the press hold ──
+  //
+  // A click fires only when the press and the release land on the same element. `_paintList` and
+  // `_paintMirrorSections` replace every row they draw, so a host update between the two would
+  // drop the row under the pointer and the click with it. While a button is down inside the
+  // sidebar they record what they would have painted, and the release paints it once its click
+  // has run. A release outside the page arrives as a move with no button down, or as a blur.
+
+  _endPress() {
+    if (!this._pressed) return;
+    this._pressed = false;
+    if (!this._heldPaint) return;
+    clearTimeout(this._flushTimer);
+    this._flushTimer = setTimeout(() => this._flushHeld(), 0);
+  }
+
+  _flushHeld() {
+    this._flushTimer = null;
+    const held = this._heldPaint;
+    if (!held || this._pressed) return;
+    if (held === "mirrors") {
+      this._heldPaint = null;
+      this._paintMirrorSections();
+      this._paint();
+      return;
+    }
+    const tops = [this.incomingEl, this.mainEl, this.openEl].map((n) => (n ? n.scrollTop : 0));
+    this._paintList();
+    [this.incomingEl, this.mainEl, this.openEl].forEach((n, i) => {
+      if (n) n.scrollTop = tops[i];
+    });
   }
 
   _paintListRows() {
@@ -1390,6 +1438,10 @@ class Sidebar {
    *  A search hides every mirror section: the matches and the search cursor live in the main list,
    *  so it is the one list shown, at full strength, with nothing pinned above it pulling the eye. */
   _paintMirrorSections() {
+    if (this._pressed) {
+      if (!this._heldPaint) this._heldPaint = "mirrors";
+      return;
+    }
     if (this.openEl) this._keepingArm(() => this._paintMirrorRows());
   }
 
@@ -2302,6 +2354,11 @@ class Sidebar {
     window.removeEventListener("mousemove", this._onDragMove);
     window.removeEventListener("mouseup", this._onDragEnd);
     window.removeEventListener("keydown", this._onDragKey);
+    window.removeEventListener("mouseup", this._onPressEnd);
+    window.removeEventListener("blur", this._onPressEnd);
+    window.removeEventListener("mousemove", this._onPressMove);
+    clearTimeout(this._flushTimer);
+    this._flushTimer = null;
     if (this._onWinBlur) window.removeEventListener("blur", this._onWinBlur);
     if (this._onDocLeave) document.documentElement.removeEventListener("mouseleave", this._onDocLeave);
     this._onWinBlur = this._onDocLeave = null;
