@@ -391,10 +391,6 @@
 .cc-root:not(.cc-away) #cc-search-clear:not(:disabled):hover {
   opacity: 1;
 }
-/* A folder can't collapse while a search holds it open. */
-.cc-folder[data-searching] {
-  cursor: default;
-}
 #cc-error-text {
   flex: 1;
 }
@@ -976,7 +972,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A mirror row's where-it-lives label (the pinned "Open" section only — see `mirrorContext`).
+/* The where-it-lives label of a mirror row or a search match (see `mirrorContext`).
  * Inline inside the title so one ellipsis clips the pair, and dimmed so the title still leads. */
 .cc-context {
   margin-left: 0.5em;

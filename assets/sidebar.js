@@ -159,10 +159,10 @@ function mirrorEntries(members, tabs) {
   return out;
 }
 
-/** Where a tab lives, for its row in the pinned "Open" section: the parent folder of a tree row
+/** Where a tab lives, for its row in a mirror section or a search's results: the parent folder of a tree row
  *  (the last `treePath` segment — `treePath` already excludes the project's own dir), else its
  *  group name (a curated group, or the root itself for a project directly under it); null for a
- *  loose tab. A mirror row is lifted out of its section, so without this a title alone is all it
+ *  loose tab. Such a row is lifted out of its section, so without this a title alone is all it
  *  shows — `website` from `club/website` is indistinguishable from any other `website`, and two
  *  tabs sharing a title render as two identical rows. */
 function mirrorContext(t) {
@@ -445,12 +445,56 @@ function navSections(tabs, collapsed = []) {
  *  case-insensitively, in the tab's title, its tree path (tree rows only), or its group's label
  *  (`groupLabel`). An empty query returns `tabs` itself — the unfiltered list, not a copy. */
 function filterTabs(tabs, query) {
-  const terms = (query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = searchTerms(query);
   if (!terms.length) return tabs;
   return (tabs || []).filter((t) => {
     const hay = [t.title, t.tree ? (t.treePath || []).join("/") : "", groupLabel(t)].join(" ").toLowerCase();
     return terms.every((term) => hay.includes(term));
   });
+}
+
+function searchTerms(query) {
+  return (query || "").toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** How closely a tab `filterTabs` kept matches `terms`: 4 when they are its whole title, else the
+ *  mean over the terms of 3 (starts the title), 2 (starts a word in it), 1 (elsewhere in it) or
+ *  0.5 (only in its tree path or group). */
+function matchCloseness(t, terms) {
+  const title = (t.title || "").toLowerCase();
+  if (title.trim().split(/\s+/).join(" ") === terms.join(" ")) return 4;
+  const words = title.split(/[^\p{L}\p{N}]+/u);
+  const of = (term) => {
+    if (title.startsWith(term)) return 3;
+    if (words.some((w) => w.startsWith(term))) return 2;
+    return title.includes(term) ? 1 : 0.5;
+  };
+  return terms.reduce((sum, term) => sum + of(term), 0) / terms.length;
+}
+
+// A use counts half as much after this long, and half again after the same time once more.
+const USE_HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
+// A selection counts as a use once it has stood this long, so tabs cycled past don't count.
+const USE_SETTLE_MS = 2000;
+// A tab whose uses have faded below this is dropped from the store.
+const USE_FORGET = 0.05;
+
+/** A stored use count `[count, at]` as it stands at `now`, faded by `USE_HALF_LIFE_MS`. */
+function usesNow(entry, now) {
+  if (!entry) return 0;
+  return entry[0] * 2 ** (-Math.max(0, now - entry[1]) / USE_HALF_LIFE_MS);
+}
+
+/** The tabs `filterTabs` keeps, best first: closeness of the match times how much the tab is used
+ *  (`usesOf(id)`, on a log scale, so heavy use outweighs a closer match without burying it). Ties
+ *  keep the list's own order. An empty query returns `tabs` itself. */
+function rankMatches(tabs, query, usesOf) {
+  const terms = searchTerms(query);
+  if (!terms.length) return tabs;
+  return filterTabs(tabs, query)
+    .map((t) => ({ t, score: matchCloseness(t, terms) * (1 + Math.log2(1 + usesOf(t.id))) }))
+    .sort((a, b) => b.score - a.score)
+    .map((m) => m.t);
 }
 
 /** One tree section's rows as `id → title` — the snapshot a rescan's outcome is diffed against. */
@@ -761,7 +805,7 @@ class Sidebar {
       {
         nav: [], urlField: null, downloads: false, appName: null, emptyState: null, hole: null,
         minWidth: 120, maxWidth: 400, maxFraction: 0.4, defaultWidth: 240, autoUpdate: false,
-        // Timer seam for the peek's delays; tests pass one they drive by hand.
+        // Timer seam for the peek's delays and a use's settling; tests pass one they drive by hand.
         clock: { set: (fn, ms) => setTimeout(fn, ms), clear: (id) => clearTimeout(id) },
       },
       config || {}
@@ -823,6 +867,7 @@ class Sidebar {
     // view. `_cursor` is the id Enter would open — the highlighted match.
     this.query = "";
     this._cursor = null;
+    this._useTimer = null;
     this._lastWidth = 0;
     // Per tree section (`group`): the rescan in flight or just finished — `{ before, busy, failed,
     // timer }` — so its spinner/outcome survive the repaint the rescan itself triggers. `_rescanEls`
@@ -1170,9 +1215,12 @@ class Sidebar {
     }
   }
 
-  /** The tabs the list shows: `this.tabs` narrowed by the search field. */
+  /** The tabs the list shows: `this.tabs`, or a search's matches, best first. */
   _shown() {
-    return filterTabs(this.tabs, this.query);
+    if (!this.query.trim()) return this.tabs;
+    const uses = this._uses();
+    const now = Date.now();
+    return rankMatches(this.tabs, this.query, (id) => usesNow(uses[id], now));
   }
 
   /** The armed confirm as it stands before a repaint: its id and whether its row is a mirror. Null
@@ -1256,18 +1304,17 @@ class Sidebar {
   }
 
   _paintListRows() {
-    const tint = this.tint;
     const drag = this.drag;
-    const shown = this._shown();
-    const tabs = shown.filter((t) => !t.pinned);
+    const searching = !!this.query.trim();
     this.list.innerHTML = "";
     this._rescanEls = new Map();
     this._paintIncoming();
     // `pinned` rows: real rows (not mirrors) in their own container above the mirror sections, and
-    // nowhere else, so they hold the top of the sidebar whatever is open.
+    // nowhere else, so they hold the top of the sidebar whatever is open. A search ranks them with
+    // the rest.
     this.pinnedEl = el("div", { class: "cc-pinned" });
     this._setDrag(this.pinnedEl, drag);
-    for (const t of shown.filter((x) => x.pinned)) this.pinnedEl.appendChild(this._renderRow(t));
+    if (!searching) for (const t of this.tabs.filter((x) => x.pinned)) this.pinnedEl.appendChild(this._renderRow(t));
     if (this.pinnedEl.firstChild) this.list.appendChild(this.pinnedEl);
     // The pinned mirror sections ("Open", "Background"), each opt-in per window DTO. They live in
     // one container at the top of the list so `setLive`/`setPresence` can rebuild JUST them when a
@@ -1286,19 +1333,36 @@ class Sidebar {
     this._setDrag(this.mainEl, drag);
     this.list.appendChild(this.mainEl);
 
-    // A search shows only what matches, so an empty declared tree is not painted under one.
-    const searching = !!this.query.trim();
+    if (searching) this._paintMatches();
+    else this._paintSections();
+    this._paint();
+    this._paintDrag();
+  }
+
+  /** A search's matches: one flat list, best first (`rankMatches`), each row naming where it lives.
+   *  No sections, since a section holds its rows in config order. */
+  _paintMatches() {
+    const shown = this._shown();
+    for (const t of shown) this.mainEl.appendChild(this._renderRow(t, mirrorContext(t)));
+    if (!shown.length) {
+      this.mainEl.appendChild(el("div", { class: "cc-search-empty" }, "No tabs match “" + this.query.trim() + "”"));
+    }
+  }
+
+  /** The main list outside a search: loose rows, groups and project trees, in config order. */
+  _paintSections() {
+    const tint = this.tint;
+    const drag = this.drag;
     const moving = this._moving();
-    for (const sec of listSections(tabs, searching ? [] : this.trees)) {
+    for (const sec of listSections(this.tabs.filter((t) => !t.pinned), this.trees)) {
       if (sec.tree) {
         this._renderTreeSection(sec.group, sec.rows, tint, drag);
         continue;
       }
       const target = (node) => this._dropTarget(node, sec.group);
       if (sec.head) {
-        // A search shows every match, so it opens a collapsed group without touching `collapsed`.
-        const collapsed = !searching && this.collapsed.includes(sec.group);
-        this.mainEl.appendChild(target(this._renderHead(sec, collapsed, searching)));
+        const collapsed = this.collapsed.includes(sec.group);
+        this.mainEl.appendChild(target(this._renderHead(sec, collapsed)));
         if (collapsed) continue;
       } else if (sec.group !== null) {
         const h = el("div", { class: "cc-group" }, groupLabel(sec.rows[0]));
@@ -1313,11 +1377,6 @@ class Sidebar {
         this.mainEl.appendChild(r);
       }
     }
-    if (!shown.length && this.query.trim()) {
-      this.mainEl.appendChild(el("div", { class: "cc-search-empty" }, "No tabs match \u201c" + this.query.trim() + "\u201d"));
-    }
-    this._paint();
-    this._paintDrag();
   }
 
   // \u2500\u2500 drag to move (opt-in: `onMoveTab`, rows marked `movable`) \u2500\u2500
@@ -1466,7 +1525,7 @@ class Sidebar {
     };
     for (const spec of MIRROR_SECTIONS) {
       if (!this[spec.flag]) continue;
-      const rows = spec.members(this._shown().filter((t) => !t.pinned));
+      const rows = spec.members(this.tabs.filter((t) => !t.pinned));
       if (!rows.length) continue; // no header over an empty section
       const collapsed = this._sectionCollapsed(spec);
       this.openEl.appendChild(this._renderSectionHead(spec, collapsed));
@@ -1479,7 +1538,7 @@ class Sidebar {
         }
         // The group's collapse state is the app's one `collapsed`, shared with the main list.
         const hidden = this.collapsed.includes(e.group);
-        add(this._renderHead(e, hidden, false), e.head, e.group);
+        add(this._renderHead(e, hidden), e.head, e.group);
         if (hidden) continue;
         for (const t of e.rows) {
           const r = this._renderRow(t);
@@ -1625,17 +1684,13 @@ class Sidebar {
     for (const folder of node.folders) {
       const segs = [...pathSegs, folder.label];
       const key = this._treeKey(group, segs);
-      // A search shows every match, so it opens every folder without touching the stored state.
-      const searching = !!this.query.trim();
-      const collapsed = !searching && this._treeCollapsed(key, depth);
+      const collapsed = this._treeCollapsed(key, depth);
       const row = el("div", { class: "cc-folder" });
       if (collapsed) row.setAttribute("data-collapsed", "");
       row.style.setProperty("--cc-depth", String(depth));
       row.appendChild(el("span", { class: "cc-chevron" }));
       row.appendChild(el("span", { class: "cc-folder-label" }, folder.label));
-      if (searching) row.setAttribute("data-searching", "");
       row.addEventListener("click", () => {
-        if (searching) return;
         localStorage.setItem(key, collapsed ? "0" : "1");
         repaint();
         this._paint(); // the rebuilt rows carry none of `_paint`'s decoration (.active, live upgrade, cursor)
@@ -1664,9 +1719,8 @@ class Sidebar {
    *  that reports `onToggleGroup(group, collapsed)` and changes nothing itself — the row repaints when
    *  the app's answering `update(dto)` lands. A head with no members has nothing to disclose, so it
    *  gets an arrow-wide blank instead, keeping its tile in line with its neighbours'. The arrow is
-   *  disabled, still showing the state, without the callback and under a search (which shows every
-   *  match regardless). */
-  _renderHead(sec, collapsed, searching) {
+   *  disabled, still showing the state, without the callback. */
+  _renderHead(sec, collapsed) {
     const row = this._renderRow(sec.head);
     row.classList.add("cc-head");
     if (this.cb.onUnloadGroup) {
@@ -1684,11 +1738,7 @@ class Sidebar {
       return row;
     }
     if (collapsed) row.setAttribute("data-collapsed", "");
-    const why = !this.cb.onToggleGroup
-      ? "Collapsing isn't available here"
-      : searching
-        ? "Clear the search to collapse or expand"
-        : null;
+    const why = this.cb.onToggleGroup ? null : "Collapsing isn't available here";
     const arrow = el("button", {
       class: "cc-disclosure",
       type: "button",
@@ -1765,9 +1815,8 @@ class Sidebar {
     return node;
   }
 
-  /** `context` (optional) is a dimmed where-it-lives label after the title — passed only for
-   *  a mirror row in the pinned "Open" section (see `mirrorContext`); a home row's own section and
-   *  tree already say it. */
+  /** `context` (optional) is a dimmed where-it-lives label after the title (`mirrorContext`),
+   *  passed for a mirror row or a search match; a home row's own section and tree already say it. */
   _renderRow(t, context = null) {
     const row = el("div", { class: "cc-tab", "data-id": t.id });
     if (t.detached) row.classList.add("detached");
@@ -1993,6 +2042,39 @@ class Sidebar {
     }
   }
 
+  // ── uses: how much each tab is used, which a search ranks by (`rankMatches`) ──
+  //
+  // `{ id: [count, at] }` in localStorage, per mounted sidebar; without a `storageKey` none is kept.
+
+  _usesKey() {
+    return "cc-uses:" + this.cfg.storageKey;
+  }
+
+  _uses() {
+    if (!this.cfg.storageKey) return {};
+    try {
+      return JSON.parse(localStorage.getItem(this._usesKey())) || {};
+    } catch {
+      return {}; // unreadable: start again rather than break the search
+    }
+  }
+
+  /** Count a use of `id` once its selection has stood `USE_SETTLE_MS`. A detached tab never takes
+   *  the highlight, so raising its window stands unless another selection follows. */
+  _noteUse(id) {
+    if (!this.cfg.storageKey) return;
+    this.cfg.clock.clear(this._useTimer);
+    this._useTimer = this.cfg.clock.set(() => {
+      const t = this.tabs.find((x) => x.id === id);
+      if (!t || (this.active !== id && !t.detached)) return;
+      const now = Date.now();
+      const uses = this._uses();
+      uses[id] = [usesNow(uses[id], now) + 1, now];
+      const kept = Object.entries(uses).filter(([, entry]) => usesNow(entry, now) >= USE_FORGET);
+      localStorage.setItem(this._usesKey(), JSON.stringify(Object.fromEntries(kept)));
+    }, USE_SETTLE_MS);
+  }
+
   // ── selection ──
 
   /** Select a tab by id: move the highlight optimistically and fire onSelect (the app activates).
@@ -2005,10 +2087,12 @@ class Sidebar {
     // highlight: it stays on whatever this window is really showing.
     const t = this.tabs.find((x) => x.id === id);
     if (t && t.detached) {
+      this._noteUse(id);
       if (this.cb.onSelect) this.cb.onSelect(id, { wasActive: false });
       return;
     }
     const wasActive = this.active === id;
+    if (!wasActive) this._noteUse(id);
     this.active = id;
     this._paint();
     if (this.cb.onSelect) this.cb.onSelect(id, { wasActive });
@@ -2382,6 +2466,7 @@ class Sidebar {
     if (this.cfg.clock) {
       this.cfg.clock.clear(this._railTimer);
       this.cfg.clock.clear(this._leaveTimer);
+      this.cfg.clock.clear(this._useTimer);
     }
   }
 
@@ -2642,7 +2727,7 @@ const ChromeSidebar = {
 };
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ChromeSidebar, Sidebar, collapseKey, folderChain, listSections, navOrder, navAnchor, tileInitial, tileColour, hexToRgb, tintOverBase, liftColour, clampWidth, resolveOffset, presenceClass, busyTiming, armable, canSuspend, canEnd, endIntent, derivePresenceState, buildTree, patchTab, openTabs, backgroundTabs, dotLive, mirrorContext, filterTabs, treeRows, rescanSummary, RowControls, UPDATE_CHECK_INTERVAL_MS, KEY_ARM_TIMEOUT_MS, RESCAN_STATUS_MS, UP_TO_DATE_NOTICE_MS };
+  module.exports = { ChromeSidebar, Sidebar, collapseKey, folderChain, listSections, navOrder, navAnchor, tileInitial, tileColour, hexToRgb, tintOverBase, liftColour, clampWidth, resolveOffset, presenceClass, busyTiming, armable, canSuspend, canEnd, endIntent, derivePresenceState, buildTree, patchTab, openTabs, backgroundTabs, dotLive, mirrorContext, filterTabs, rankMatches, usesNow, USE_HALF_LIFE_MS, treeRows, rescanSummary, RowControls, UPDATE_CHECK_INTERVAL_MS, KEY_ARM_TIMEOUT_MS, RESCAN_STATUS_MS, UP_TO_DATE_NOTICE_MS };
 }
 if (typeof window !== "undefined") {
   window.ChromeSidebar = ChromeSidebar;

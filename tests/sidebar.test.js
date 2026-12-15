@@ -26,6 +26,9 @@ const {
   navOrder,
   navAnchor,
   filterTabs,
+  rankMatches,
+  usesNow,
+  USE_HALF_LIFE_MS,
   treeRows,
   rescanSummary,
   RowControls,
@@ -582,10 +585,11 @@ test("pinned_rows_sit_above_the_open_section_and_only_there", () => {
   const mirrored = sb.openEl.querySelectorAll(".cc-tab[data-mirror]").map((r) => r.dataset.id);
   assert.deepEqual(mirrored, ["h1", "m2"], "Open mirrors the rest, never the pinned row");
   assert.ok(!mainIds(sb).includes("all"), "nor does the main list repeat it");
-  // A search filters it like any row.
-  sb.query = "zzz";
+  // A search ranks it with the rest.
+  sb.query = "agents";
   sb._paintList();
   assert.equal(sb.pinnedEl.querySelectorAll(".cc-tab").length, 0);
+  assert.deepEqual(mainIds(sb), ["all"]);
 });
 
 test("icon_replaces_the_letter_tile", () => {
@@ -727,11 +731,11 @@ test("search_reveals_collapsed_members", () => {
     return mainIds(sb);
   };
   assert.deepEqual(search("beta"), ["m2"]);
-  // The member's text header names the group by `groupName`, never by the head id in `group`.
-  assert.equal(sb.mainEl.querySelector(".cc-group").textContent, "Fleet");
+  // The member's row names the group by `groupName`, never by the head id in `group`.
+  assert.equal(rowOf(sb, "m2").querySelector(".cc-context").textContent, "Fleet");
   // `groupName` is what a group matches; the head id carried in `group` is not searchable.
   assert.deepEqual(search("fleet"), ["h1", "m1", "m2"]);
-  assert.ok(rowOf(sb, "h1").querySelector(".cc-disclosure").hasAttribute("disabled"), "no toggling under a search");
+  assert.ok(!rowOf(sb, "h1").querySelector(".cc-disclosure"), "a match is a plain row, with nothing to toggle");
   assert.deepEqual(search("h1"), []);
   assert.deepEqual(dto.collapsed, ["h1"]);
   assert.deepEqual(search(""), ["loose", "h1", "other"], "clearing the search restores the collapse");
@@ -835,28 +839,12 @@ test("a liveOnly cycle from a cold active tab steps to its live neighbour", () =
   assert.deepEqual(selected, ["c"], "the next live tab after b, not the first live tab");
 });
 
-test("a search matching only a pinned row says nothing is missing", () => {
-  const sb = mountFleet({ onToggleGroup() {} });
-  installStorage();
-  sb.update({ title: "w", active: "loose", tabs: [row("all", "All Agents", null, { pinned: true, live: true }), ...fleet()] });
-  sb.query = "agents";
-  sb._paintList();
-  assert.equal(sb.pinnedEl.querySelectorAll(".cc-tab").length, 1);
-  assert.ok(!sb.mainEl.querySelector(".cc-search-empty"));
-});
-
 test("a disabled disclosure arrow fires nothing", () => {
-  const toggles = [];
   const selected = [];
-  const cb = { onSelect: (id) => selected.push(id), onToggleGroup: (g, c) => toggles.push([g, c]) };
-  // Disabled by a search …
-  const sb = mountFleet(cb);
-  sb.searchInput.value = "fleet";
-  fire(sb.searchInput, "input");
+  const sb = mountFleet({ onSelect: (id) => selected.push(id) });
   const arrow = rowOf(sb, "h1").querySelector(".cc-disclosure");
   assert.ok(arrow.hasAttribute("disabled"));
   fire(arrow, "click");
-  assert.deepEqual(toggles, []);
   assert.deepEqual(selected, [], "nor does the click fall through to select the head");
 });
 
@@ -1445,6 +1433,114 @@ function manualClock() {
     },
   };
 }
+
+// ── ranked search results ──
+
+test("usesNow: a use fades by half each half-life", () => {
+  assert.equal(usesNow(undefined, 0), 0);
+  assert.equal(usesNow([8, 0], 0), 8);
+  assert.equal(usesNow([8, 0], USE_HALF_LIFE_MS), 4);
+  assert.equal(usesNow([8, 1000], 0), 8, "a clock set back never inflates it");
+});
+
+test("rankMatches: a closer match leads, use outweighs it, ties keep the list's order", () => {
+  const tabs = [
+    { id: "sub", title: "software" },
+    { id: "word", title: "my warden" },
+    { id: "pre", title: "warden app" },
+    { id: "exact", title: "Ward" },
+    { id: "path", title: "x", tree: true, treePath: ["ward"] },
+  ];
+  const ids = (q, uses = {}) => rankMatches(tabs, q, (id) => uses[id] || 0).map((t) => t.id);
+  assert.equal(rankMatches(tabs, " ", () => 0), tabs);
+  assert.deepEqual(ids("war"), ["pre", "exact", "word", "sub", "path"]);
+  assert.deepEqual(ids("ward"), ["exact", "pre", "word", "path"]);
+  assert.equal(ids("war", { word: 1 })[0], "word", "one use lifts a word match over an unused prefix");
+  assert.equal(ids("war", { sub: 100 })[0], "sub");
+  assert.equal(ids("ward", { path: 1 })[0], "exact", "one use does not lift a path match over the tab's own name");
+});
+
+/** A sidebar that keeps uses, its clock driven by hand. `use(id)` selects a tab and lets it stand. */
+function mountUses(dto = {}, cb = {}) {
+  const root = installDom();
+  const store = installStorage();
+  const clock = manualClock();
+  const mount = () => {
+    const sb = new Sidebar(root, cb, { storageKey: "w", clock });
+    sb.update({ title: "w", active: "loose", tabs: fleet(), ...dto });
+    return sb;
+  };
+  const sb = mount();
+  const use = (id) => {
+    sb.select(id);
+    clock.run();
+  };
+  const uses = () => JSON.parse(store.getItem("cc-uses:w") || "{}");
+  return { sb, clock, mount, use, uses, store };
+}
+
+const searchFor = (sb, q) => {
+  sb.searchInput.value = q;
+  fire(sb.searchInput, "input");
+  return mainIds(sb);
+};
+
+test("search results are one flat list ranked by use, across launches", () => {
+  const { sb, use, mount } = mountUses({ collapsed: ["h1"] });
+  assert.deepEqual(searchFor(sb, "fleet"), ["h1", "m1", "m2"]);
+  assert.equal(sb.mainEl.querySelectorAll(".cc-group").length, 0, "no section headers");
+  assert.ok(!rowOf(sb, "h1").querySelector(".cc-context"), "a group's head is the group");
+  use("m2");
+  assert.deepEqual(searchFor(sb, "fleet"), ["h1", "m2", "m1"], "the used member passes its sibling");
+  assert.deepEqual(searchFor(sb, ""), ["loose", "h1", "other"], "the plain list keeps config order");
+  assert.deepEqual(searchFor(mount(), "fleet"), ["h1", "m2", "m1"]);
+});
+
+test("Enter opens the most used match, and counts as a use of it", () => {
+  const selected = [];
+  const tabs = [row("loose", "scratch", null), row("a1", "api one", null), row("a2", "api two", null)];
+  const { sb, clock, use, uses } = mountUses({ tabs }, { onSelect: (id) => selected.push(id) });
+  use("a2");
+  use("loose");
+  searchFor(sb, "api");
+  fire(sb.searchInput, "keydown", { key: "Enter" });
+  clock.run();
+  assert.equal(selected.at(-1), "a2");
+  assert.equal(Math.round(uses().a2[0]), 2);
+});
+
+test("only a selection that stands counts as a use", () => {
+  const { sb, clock, uses } = mountUses();
+  sb.select("m1"); // passed on the way to m2
+  sb.select("m2");
+  clock.run();
+  sb.select("m2"); // already shown
+  clock.run();
+  assert.deepEqual(Object.keys(uses()), ["m2"]);
+  assert.equal(uses().m2[0], 1);
+  sb.select("m1");
+  sb.setActive("loose"); // the app moved on
+  clock.run();
+  assert.deepEqual(Object.keys(uses()), ["m2"]);
+});
+
+test("raising a popped-out tab counts as a use", () => {
+  const tabs = fleet().map((t) => (t.id === "m1" ? { ...t, detached: true } : t));
+  const { use, uses } = mountUses({ tabs });
+  use("m1");
+  assert.deepEqual(Object.keys(uses()), ["m1"]);
+});
+
+test("a faded use is dropped, and an unreadable store counts as empty", () => {
+  const { sb, use, uses, store } = mountUses();
+  store.setItem("cc-uses:w", JSON.stringify({ m1: [1, 0] }));
+  use("m2");
+  assert.deepEqual(Object.keys(uses()), ["m2"]);
+  store.setItem("cc-uses:w", "{");
+  assert.deepEqual(searchFor(sb, "beta"), ["m2"]);
+});
+
+// ── collapsing ──
 
 function mountCollapsible({ title = "Club", tabs = [], active, storage, cb = {}, cfg = {} } = {}) {
   const root = installDom();
