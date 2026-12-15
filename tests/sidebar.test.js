@@ -1891,9 +1891,23 @@ test("a release outside the page ends the press: a move arrives with no button d
   fire(rowOf(sb, "u1"), "mousedown", { button: 0, clientX: 10, clientY: 10 });
   sb.update({ title: "w", colour: null, density: "comfortable", active: "h1", tabs: movers().slice(0, 2) });
   assert.ok(rowOf(sb, "m1"));
-  fire(window, "mousemove", { buttons: 0 });
+  fire(window, "mousemove", { clientX: 10, clientY: 40, buttons: 0 });
   await settle();
   assert.equal(rowOf(sb, "m1"), undefined);
+});
+
+test("a move with no button down that hasn't travelled ends nothing: the first click into an unfocused window", async () => {
+  const selected = [];
+  const sb = mountMovers({ onSelect: (id) => selected.push(id), onMoveTab() {} });
+  const pressed = rowOf(sb, "m1");
+  fire(pressed, "mousedown", { button: 0, clientX: 10, clientY: 10 });
+  fire(window, "mousemove", { clientX: 11, clientY: 10, buttons: 0 });
+  sb.update({ title: "w", colour: null, density: "comfortable", active: "h1", tabs: movers() });
+  assert.equal(rowOf(sb, "m1"), pressed, "the press still holds the repaint");
+  fire(window, "mouseup", {});
+  fire(pressed, "click");
+  assert.deepEqual(selected, ["m1"]);
+  await settle();
 });
 
 test("drag_is_opt_in_per_row_and_callback_and_off_under_search", () => {

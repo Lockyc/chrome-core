@@ -509,6 +509,13 @@ const PEEK_LEAVE_MS = 200;
 const RAIL_STYLES = ["handle", "edge", "map"];
 // A pressed row lifts into a drag once the pointer has moved this far, so a click stays a click.
 const DRAG_START_PX = 5;
+
+/** Whether a move `e` is still within `DRAG_START_PX` of `press`'s point. Such a move's `buttons`
+ *  is not trusted: the first click into a window that isn't focused gets a move reporting no
+ *  button down while it is still held. Only a release, a blur, or a travelled move ends a press. */
+function pressStill(press, e) {
+  return Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_START_PX;
+}
 // While dragging, the list scrolls this far per move with the pointer this close to its top or bottom.
 const DRAG_SCROLL_EDGE = 28;
 const DRAG_SCROLL_STEP = 12;
@@ -789,12 +796,12 @@ class Sidebar {
     this.dropSections = [];
     // A press inside the sidebar holds row repaints until its release (see "the press hold").
     // Registered ahead of the drag's listeners, so a drop's own `update` paints at once.
-    this._pressed = false;
+    this._pressed = null; // { x, y } where the button went down
     this._heldPaint = null;
     this._flushTimer = null;
     this._onPressEnd = () => this._endPress();
     this._onPressMove = (e) => {
-      if (this._pressed && e.buttons === 0) this._endPress();
+      if (this._pressed && e.buttons === 0 && !pressStill(this._pressed, e)) this._endPress();
     };
     window.addEventListener("mouseup", this._onPressEnd);
     window.addEventListener("blur", this._onPressEnd);
@@ -849,7 +856,7 @@ class Sidebar {
     // describes where the pointer was, so it decides nothing; `timeStamp` shares
     // `performance.now()`'s time origin.
     this._rootListeners = [];
-    this._onRoot("mousedown", () => (this._pressed = true));
+    this._onRoot("mousedown", (e) => (this._pressed = { x: e.clientX, y: e.clientY }));
     this._onRoot("pointermove", (e) => {
       if (e.timeStamp < this._awayAt) return;
       this.root.classList.remove("cc-away");
@@ -1220,11 +1227,12 @@ class Sidebar {
   // `_paintMirrorSections` replace every row they draw, so a host update between the two would
   // drop the row under the pointer and the click with it. While a button is down inside the
   // sidebar they record what they would have painted, and the release paints it once its click
-  // has run. A release outside the page arrives as a move with no button down, or as a blur.
+  // has run. A release outside the page arrives as a blur, or as a move with no button down once
+  // the pointer has travelled (`pressStill`).
 
   _endPress() {
     if (!this._pressed) return;
-    this._pressed = false;
+    this._pressed = null;
     if (!this._heldPaint) return;
     clearTimeout(this._flushTimer);
     this._flushTimer = setTimeout(() => this._flushHeld(), 0);
@@ -1349,9 +1357,9 @@ class Sidebar {
   _dragMove(e) {
     const press = this._dragPress;
     if (!press) return;
+    if (!this._drag && pressStill(press, e)) return;
     if (e.buttons === 0) return this._dragEnd(false);
     if (!this._drag) {
-      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_START_PX) return;
       this._drag = { ...press, over: null, ghost: el("div", { class: "cc-drag-ghost" }, press.title || "") };
       this.root.appendChild(this._drag.ghost);
       this._paintDrag();
